@@ -73,42 +73,58 @@ def _normalize_whitespace(text):
     return " ".join(text.split())
 
 
-def validate_citations(source_ids, supporting_excerpts, evidence):
+def validate_citations(source_ids, supporting_excerpts, evidence, *, diagnostics=None):
     """Return (verified URLs, all_requested_citations_valid).
 
     IDs refer to the cleaned evidence array supplied to the evaluator. Every
     selected ID needs a nonempty excerpt found in that same document. Rejecting
     the whole assessment on a mixed-validity response avoids displaying an
     unchanged explanation after silently dropping some of its citations.
+
+    Optional diagnostics contain only fixed reason codes and numeric positions
+    or IDs, never retrieved text, quotations, URLs, or model explanations.
     """
+    def record_reason(reason):
+        if diagnostics is not None:
+            diagnostics.append(reason)
+
     if not isinstance(source_ids, list) or not isinstance(supporting_excerpts, list):
+        record_reason("citation_fields_not_lists")
         return [], False
 
     selected_ids = set()
     all_valid = True
-    for source_id in source_ids:
+    for position, source_id in enumerate(source_ids, start=1):
         # bool is an int subclass, but it is not a meaningful evidence ID.
         if type(source_id) is not int or not 1 <= source_id <= len(evidence):
             all_valid = False
+            record_reason(f"invalid_source_id(position={position})")
             continue
         selected_ids.add(source_id)
 
     verified_ids = set()
-    for excerpt in supporting_excerpts:
+    for position, excerpt in enumerate(supporting_excerpts, start=1):
         if not isinstance(excerpt, dict):
             all_valid = False
+            record_reason(f"excerpt_not_object(position={position})")
             continue
         source_id = excerpt.get("source_id")
         quote = excerpt.get("quote")
         if type(source_id) is not int or source_id not in selected_ids or not isinstance(quote, str):
             all_valid = False
+            record_reason(f"invalid_excerpt_fields_or_unselected_id(position={position})")
             continue
         quote = _normalize_whitespace(quote)
         content = _normalize_whitespace(evidence[source_id - 1]["content"])
         if not quote or quote not in content:
             all_valid = False
+            reason = "empty_quote" if not quote else "quote_not_in_supplied_content"
+            record_reason(f"{reason}(source_id={source_id})")
             continue
         verified_ids.add(source_id)
+
+    for source_id in sorted(selected_ids - verified_ids):
+        record_reason(f"source_without_verified_excerpt(source_id={source_id})")
 
     sources = []
     for source_id in source_ids:

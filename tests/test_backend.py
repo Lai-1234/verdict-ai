@@ -135,6 +135,37 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(sources, [SECOND_URL, URL])
 
 
+    def test_diagnostics_distinguish_missing_invalid_and_mismatched_citations(self):
+        cases = [
+            ([1], [], "source_without_verified_excerpt(source_id=1)"),
+            ([2], [], "invalid_source_id(position=1)"),
+            ([1], [{"source_id": 1, "quote": "Changed wording."}],
+             "quote_not_in_supplied_content(source_id=1)"),
+            ([1], [{"source_id": 1, "quote": "  "}], "empty_quote(source_id=1)"),
+            ([1], [{"source_id": 2, "quote": QUOTE}],
+             "invalid_excerpt_fields_or_unselected_id(position=1)"),
+        ]
+        for ids, excerpts, expected in cases:
+            with self.subTest(reason=expected):
+                reasons = []
+                result = validate_citations(ids, excerpts, [evidence_item()], diagnostics=reasons)
+                self.assertEqual(result, validate_citations(ids, excerpts, [evidence_item()]))
+                self.assertFalse(result[1])
+                self.assertIn(expected, reasons)
+                self.assertNotIn(QUOTE, " ".join(reasons))
+                self.assertNotIn(URL, " ".join(reasons))
+
+    def test_quotes_beyond_supplied_excerpt_are_rejected_with_safe_reason(self):
+        evidence = validate_evidence([evidence_item(content="x" * 1500 + QUOTE)])
+        reasons = []
+        sources, valid = validate_citations(
+            [1], [{"source_id": 1, "quote": QUOTE}], evidence, diagnostics=reasons
+        )
+        self.assertEqual(sources, [])
+        self.assertFalse(valid)
+        self.assertIn("quote_not_in_supplied_content(source_id=1)", reasons)
+
+
 class BackendTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -280,6 +311,26 @@ class BackendTests(unittest.TestCase):
     def test_missing_supporting_excerpt_returns_insufficient(self):
         self.evaluator.invoke.return_value = self.evaluation(supporting_excerpts=[])
         self.assertInsufficient(self.nodes.evaluator_node(self.state()))
+
+    def test_rejection_logs_identify_empty_explanation_without_exposing_content(self):
+        self.evaluator.invoke.return_value = self.evaluation(explanation=" \n ")
+        with patch("builtins.print") as output:
+            self.assertInsufficient(self.nodes.evaluator_node(self.state()))
+        logged = " ".join(str(call.args[0]) for call in output.call_args_list)
+        self.assertIn("empty_explanation", logged)
+        self.assertNotIn(QUOTE, logged)
+        self.assertNotIn(URL, logged)
+
+    def test_rejection_logs_identify_quote_mismatch_without_exposing_content(self):
+        self.evaluator.invoke.return_value = self.evaluation(
+            supporting_excerpts=[{"source_id": 1, "quote": "Altered private quote."}]
+        )
+        with patch("builtins.print") as output:
+            self.assertInsufficient(self.nodes.evaluator_node(self.state()))
+        logged = " ".join(str(call.args[0]) for call in output.call_args_list)
+        self.assertIn("quote_not_in_supplied_content(source_id=1)", logged)
+        self.assertIn("missing_sources_for_verdict", logged)
+        self.assertNotIn("Altered private quote.", logged)
 
     def test_invented_or_altered_quote_returns_insufficient(self):
         self.evaluator.invoke.return_value = self.evaluation(

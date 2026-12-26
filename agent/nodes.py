@@ -342,11 +342,17 @@ OUTPUT REQUIREMENTS:
             )
         ])
 
+        citation_diagnostics = []
         sources, citations_valid = validate_citations(
             evaluation.source_ids,
             [excerpt.model_dump() for excerpt in evaluation.supporting_excerpts],
-            evidence
+            evidence,
+            diagnostics=citation_diagnostics
         )
+
+        # Log only safe reasons, never the model's quotations or retrieved text.
+        if not citations_valid:
+            print("Citation validation failed: " + "; ".join(citation_diagnostics))
 
         # Preserve the future-prediction guard regardless of the model's verdict.
         if state.get("is_prediction", False):
@@ -370,6 +376,10 @@ OUTPUT REQUIREMENTS:
             or not evaluation.explanation.strip()
             or (not sources and evaluation.verdict != "INSUFFICIENT EVIDENCE")
         ):
+            if not evaluation.explanation.strip():
+                print("Assessment validation failed: empty_explanation")
+            if not sources and evaluation.verdict != "INSUFFICIENT EVIDENCE":
+                print("Assessment validation failed: missing_sources_for_verdict")
             return {
                 "verdict": "INSUFFICIENT EVIDENCE",
                 "explanation": (

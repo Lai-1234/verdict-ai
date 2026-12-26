@@ -35,66 +35,59 @@ and revisit previous research through persistent local storage.
 | INSUFFICIENT EVIDENCE | Available evidence cannot establish a reliable conclusion |
 | RESEARCH SUMMARY | Evidence-based summary of an open-ended research topic |
 
-## System Architecture
+## Full LangGraph workflow
 
-Verdict AI uses a stateful LangGraph workflow consisting
-of five nodes.
+The [graph builder](agent/graph.py) connects five nodes. START and END mark the
+boundaries of one turn. Dotted arrows show decisions and solid arrows show
+steps that always follow one another.
 
 ```mermaid
 flowchart TD
-    A([User Input]) --> B[Analyzer]
-    B --> C{Research Required?}
-
-    C -->|No| D[Responder]
-    C -->|Yes| E[Investigator]
-
-    E --> F[Evaluator]
-    F --> G{Retry Eligible?}
-
-    G -->|Yes| H[Retry]
-    H --> E
-    G -->|No| D
-
-    D --> I([Final Response])
-
-    E -.-> T[Tavily Search]
-    E -.-> W[Wikipedia Search]
-
-    classDef agent fill:#123047,stroke:#10b981,color:#ffffff
-    classDef decision fill:#263754,stroke:#60a5fa,color:#ffffff
-    classDef tool fill:#174139,stroke:#34d399,color:#ffffff
-
-    class B,D,E,F,H agent
-    class C,G decision
-    class T,W tool
+    entry([START])
+    finish([END])
+    analyzer["Analyzer"]
+    investigator["Investigator"]
+    evaluator["Evaluator"]
+    responder["Responder"]
+    retry["Retry"]
+    entry --> analyzer
+    analyzer -. Research needed .-> investigator
+    analyzer -. Direct reply .-> responder
+    investigator --> evaluator
+    evaluator -. Eligible for one retry .-> retry
+    evaluator -. No retry .-> responder
+    retry --> investigator
+    responder --> finish
+    classDef stage fill:#112B45,stroke:#63809A,color:#FFFFFF
+    classDef boundary fill:#E1F5EF,stroke:#006A5B,color:#006A5B
+    classDef repeatNode fill:#006A5B,stroke:#299987,color:#FFFFFF
+    class analyzer,investigator,evaluator,responder stage
+    class entry,finish boundary
+    class retry repeatNode
 ```
 
-The investigator calls both research tools sequentially.
-LangGraph checkpoints preserve investigation state in SQLite.
-
-### Node Responsibilities
+### What each node does
 
 | Node | Responsibility |
 |---|---|
-| Analyzer | Classifies user intent, identifies uncertain predictions and generates search queries |
-| Investigator | Retrieves, validates and deduplicates evidence from external sources |
-| Evaluator | Evaluates evidence and generates structured assessments with supporting citations |
-| Retry | Refines the search query and permits one additional research attempt |
-| Responder | Formats research results or generates conversational responses |
+| [Analyzer](agent/nodes.py) | Reads the question and recent messages, sets `needs_research` and `is_prediction`, and prepares a search query. |
+| [Investigator](agent/nodes.py) | Calls [Tavily](tools/web_search.py) and then [Wikipedia](tools/wikipedia_search.py). It filters invalid results and removes duplicate URLs. |
+| [Evaluator](agent/nodes.py) | Asks Gemini for a verdict or research summary. [Python checks](evidence.py) that each cited ID exists and its quotation appears in the retrieved text. |
+| [Retry](agent/graph.py) | Increments `retry_count`, adds search terms to the query and returns to the investigator. |
+| [Responder](agent/nodes.py) | Adds an answer to the conversation. Research answers include the assessment, explanation and available source links. |
 
-### Conditional Routing
+### How the graph chooses a path
 
-The analyzer determines whether a question requires external
-research.
+- **After analysis**, a greeting can go straight to the responder. A factual question goes to the investigator and then the evaluator.
+- **After evaluation**, insufficient evidence can trigger one more search. The graph skips the retry for a flagged prediction, an evaluation failure or a turn that already retried. All other outcomes go to the responder.
 
-Simple conversational requests proceed directly to the
-responder. Research questions proceed through evidence
-collection and evaluation.
+### How state moves through the graph
 
-When evidence is insufficient, the graph permits one
-additional research attempt when eligible. Recognized
-uncertain predictions and technical evaluation failures
-bypass this research retry.
+Each node reads [AgentState](agent/state.py) and returns updates. For example,
+the investigator writes `evidence` and the evaluator reads it to produce
+`verdict`, `explanation` and `sources`. At the start of each turn, the analyzer
+clears the previous research results and resets the retry counter. LangGraph's
+`add_messages` retains the conversation.
 
 ## Evidence Validation
 
