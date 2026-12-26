@@ -1,0 +1,63 @@
+# ==================================================
+# Verdict AI - Git Ignore Configuration
+# ==================================================
+
+
+# Environment variables and API credentials
+.env
+.env.*
+!.env.example
+
+
+# Python virtual environments
+.venv/
+venv/
+env/
+
+
+# Python-generated files
+__pycache__/
+*.py[cod]
+
+
+# Testing and development caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+
+# SQLite databases and supporting files
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+
+# Streamlit credentials
+.streamlit/secrets.toml
+.streamlit/secrets*.toml
+
+
+# Log files
+*.log
+
+
+# Local editor and AI development tools
+.vscode/
+.idea/
+.agents/
+.claude/
+
+
+# Operating system generated files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+
+# Internal development reports
+VERDICT_AI_CHECK_REPORT.md
